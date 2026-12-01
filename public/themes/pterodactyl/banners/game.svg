@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="gmg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1e3a8a"/>
+      <stop offset="0.55" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="300" fill="url(#gmg)"/>
+  <g opacity="0.14" fill="none" stroke="#ffffff" stroke-width="3">
+    <polygon points="140,60 210,100 210,180 140,220 70,180 70,100"/>
+    <polygon points="1050,120 1110,155 1110,225 1050,260 990,225 990,155"/>
+    <polygon points="600,20 650,50 650,110 600,140 550,110 550,50"/>
+  </g>
+  <g opacity="0.10" fill="#bfdbfe">
+    <rect x="330" y="150" width="130" height="130" rx="16" transform="rotate(20 395 215)"/>
+    <rect x="800" y="30" width="90" height="90" rx="12" transform="rotate(-15 845 75)"/>
+  </g>
+</svg>

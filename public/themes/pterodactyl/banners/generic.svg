@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="gng" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f172a"/>
+      <stop offset="0.55" stop-color="#1e293b"/>
+      <stop offset="1" stop-color="#334155"/>
+    </linearGradient>
+    <pattern id="gnp" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#ffffff" stroke-width="1" opacity="0.05"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="300" fill="url(#gng)"/>
+  <rect width="1200" height="300" fill="url(#gnp)"/>
+  <g opacity="0.12" fill="#60a5fa">
+    <rect x="120" y="110" width="180" height="26" rx="6"/>
+    <rect x="120" y="150" width="180" height="26" rx="6"/>
+    <rect x="930" y="90" width="150" height="22" rx="6"/>
+    <rect x="930" y="124" width="150" height="22" rx="6"/>
+  </g>
+</svg>
