@@ -23,7 +23,7 @@ A dark blue theme with add-ons for **Pterodactyl Panel 1.15.1**.
 ## Quick install
 
 ```bash
-git clone <your-repository-url> pterodactyl-theme
+git clone https://github.com/vanshuexe/flarelax-theme
 cd pterodactyl-theme
 ./install.sh
 ```
