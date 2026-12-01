@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Server } from '@/api/server/getServer';
 import getServers from '@/api/getServers';
 import getServerResourceUsage, { ServerPowerState } from '@/api/server/getServerResourceUsage';
@@ -12,6 +12,7 @@ import useFlash from '@/plugins/useFlash';
 import { useStoreState } from 'easy-peasy';
 import { usePersistedState } from '@/plugins/usePersistedState';
 import Switch from '@/components/elements/Switch';
+import { ip } from '@/lib/formatters';
 import tw from 'twin.macro';
 import styled from 'styled-components/macro';
 import useSWR from 'swr';
@@ -19,130 +20,108 @@ import { PaginatedResult } from '@/api/http';
 import Pagination from '@/components/elements/Pagination';
 import { useLocation } from 'react-router-dom';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
-import { faCheck, faChevronDown } from '@fortawesome/free-solid-svg-icons';
+import { faBan, faLayerGroup, faPlay, faSearch, faServer, faStop, faTimes } from '@fortawesome/free-solid-svg-icons';
 
 const PER_PAGE = 14;
 
 type StatusFilter = 'all' | 'active' | 'stopped' | 'suspended';
 type KnownState = ServerPowerState | 'suspended' | 'unknown';
 
-const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
-    { value: 'all', label: 'All servers' },
-    { value: 'active', label: 'Active' },
-    { value: 'stopped', label: 'Stopped' },
-    { value: 'suspended', label: 'Suspended' },
+const STATUS_TABS: { value: StatusFilter; label: string; icon: typeof faServer }[] = [
+    { value: 'all', label: 'All', icon: faLayerGroup },
+    { value: 'active', label: 'Online', icon: faPlay },
+    { value: 'stopped', label: 'Offline', icon: faStop },
+    { value: 'suspended', label: 'Suspended', icon: faBan },
 ];
 
-// Node filter buttons, shown to admins only.
-const NodeChip = styled.button<{ $active: boolean }>`
-    ${tw`inline-flex items-center px-3 py-1 rounded text-xs font-medium border transition-colors duration-150 cursor-pointer`};
-    ${(props) =>
-        props.$active
-            ? tw`bg-primary-600 border-primary-500 text-white`
-            : tw`bg-neutral-800 border-neutral-700 text-neutral-200 hover:border-primary-500`};
+type Tone = 'primary' | 'online' | 'offline' | 'alert';
 
-    & > span {
-        ${tw`ml-2 text-2xs opacity-75`};
+const TONES: Record<Tone, { color: string; bg: string }> = {
+    primary: { color: 'rgb(var(--primary-400))', bg: 'rgb(var(--primary-500) / 0.12)' },
+    online: { color: '#4ade80', bg: 'rgba(34, 197, 94, 0.12)' },
+    offline: { color: '#94a3b8', bg: 'rgba(100, 116, 139, 0.14)' },
+    alert: { color: '#f87171', bg: 'rgba(239, 68, 68, 0.12)' },
+};
+
+const Greeting = styled.div`
+    ${tw`mb-6`};
+`;
+
+const StatCard = styled.div<{ $tone: Tone }>`
+    ${tw`relative flex items-center gap-4 p-4 rounded-2xl border border-neutral-800 bg-neutral-900 overflow-hidden`};
+
+    &::before {
+        content: '';
+        ${tw`absolute left-0 top-0 bottom-0 w-0.5`};
+        background: ${(props) => TONES[props.$tone].color};
     }
 `;
 
-const DropdownButton = styled.button`
-    ${tw`inline-flex items-center px-3 py-1 rounded text-xs font-medium border border-neutral-700 bg-neutral-800 text-neutral-200 transition-colors duration-150 cursor-pointer hover:border-primary-500`};
+const StatIcon = styled.div<{ $tone: Tone }>`
+    ${tw`flex items-center justify-center w-10 h-10 rounded-xl flex-shrink-0 text-lg`};
+    color: ${(props) => TONES[props.$tone].color};
+    background: ${(props) => TONES[props.$tone].bg};
 `;
 
-const DropdownItem = styled.button<{ $active: boolean }>`
-    ${tw`w-full flex items-center justify-between px-3 py-2 text-xs text-left cursor-pointer transition-colors duration-150`};
-    ${(props) => (props.$active ? tw`bg-neutral-700 text-white` : tw`text-neutral-200 hover:bg-neutral-700`)};
+const SearchBox = styled.div`
+    ${tw`relative flex items-center flex-1 min-w-[12rem] max-w-sm`};
+
+    & > svg {
+        ${tw`absolute left-3 text-neutral-500 text-sm pointer-events-none`};
+    }
 `;
 
-// A small custom dropdown (not the browser's native select) so it matches the theme.
-const StatusDropdown = ({
-    value,
-    counts,
-    countsReady,
-    onChange,
-    onOpen,
-}: {
-    value: StatusFilter;
-    counts: Record<StatusFilter, number>;
-    countsReady: boolean;
-    onChange: (value: StatusFilter) => void;
-    onOpen: () => void;
-}) => {
-    const [open, setOpen] = useState(false);
-    const box = useRef<HTMLDivElement>(null);
+const SearchInput = styled.input`
+    ${tw`w-full h-10 pl-9 pr-9 rounded-xl border border-neutral-800 bg-neutral-900 text-sm text-neutral-100 placeholder-neutral-600 outline-none transition-colors duration-150`};
 
-    useEffect(() => {
-        if (!open) return;
+    &:focus {
+        ${tw`border-primary-500`};
+    }
+`;
 
-        const close = (event: MouseEvent) => {
-            if (box.current && !box.current.contains(event.target as Node)) setOpen(false);
-        };
-        const escape = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') setOpen(false);
-        };
-        document.addEventListener('mousedown', close);
-        document.addEventListener('keydown', escape);
+const ClearSearch = styled.button`
+    ${tw`absolute right-2 text-neutral-500 hover:text-neutral-200 transition-colors`};
+`;
 
-        return () => {
-            document.removeEventListener('mousedown', close);
-            document.removeEventListener('keydown', escape);
-        };
-    }, [open]);
+const TabGroup = styled.div`
+    ${tw`inline-flex items-center gap-1 p-1 rounded-xl border border-neutral-800 bg-neutral-900`};
+`;
 
-    const current = STATUS_OPTIONS.find((option) => option.value === value) || STATUS_OPTIONS[0];
+const TabButton = styled.button<{ $active: boolean }>`
+    ${tw`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors duration-150`};
+    ${(props) =>
+        props.$active
+            ? tw`bg-primary-600 text-white shadow-glow`
+            : tw`text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800`};
 
-    // "All" and "Suspended" are known from the server list. "Active" and "Stopped" need each
-    // server's live state, which is only fetched once this menu is opened.
-    const countText = (option: StatusFilter) =>
-        option === 'all' || option === 'suspended' || countsReady ? String(counts[option]) : '…';
+    & > span {
+        ${tw`text-2xs opacity-75`};
+    }
+`;
 
-    return (
-        <div ref={box} css={tw`relative`}>
-            <DropdownButton
-                type={'button'}
-                aria-haspopup={'listbox'}
-                aria-expanded={open}
-                onClick={() => {
-                    if (!open) onOpen();
-                    setOpen((state) => !state);
-                }}
-            >
-                <span css={tw`text-neutral-400 mr-2 uppercase`}>Status</span>
-                {current.label}
-                <FontAwesomeIcon icon={faChevronDown} css={tw`ml-2 text-2xs`} />
-            </DropdownButton>
-            {open && (
-                <div
-                    role={'listbox'}
-                    css={tw`absolute right-0 mt-1 w-52 z-30 rounded border border-neutral-700 bg-neutral-800 shadow-lg overflow-hidden`}
-                >
-                    {STATUS_OPTIONS.map((option) => (
-                        <DropdownItem
-                            key={option.value}
-                            type={'button'}
-                            role={'option'}
-                            aria-selected={value === option.value}
-                            $active={value === option.value}
-                            onClick={() => {
-                                onChange(option.value);
-                                setOpen(false);
-                            }}
-                        >
-                            <span>
-                                {value === option.value && <FontAwesomeIcon icon={faCheck} css={tw`mr-2 text-2xs`} />}
-                                {option.label}
-                            </span>
-                            <span css={tw`text-2xs opacity-75`}>{countText(option.value)}</span>
-                        </DropdownItem>
-                    ))}
-                </div>
-            )}
-        </div>
-    );
-};
+const NodeChip = styled.button<{ $active: boolean }>`
+    ${tw`inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors duration-150 cursor-pointer`};
+    ${(props) =>
+        props.$active
+            ? tw`border-primary-500 bg-primary-600/20 text-primary-300`
+            : tw`border-neutral-800 bg-neutral-900 text-neutral-400 hover:border-neutral-600 hover:text-neutral-100`};
 
-// The API pages the list on the server, which would make a per-node filter only see one page.
+    & > span {
+        ${tw`ml-2 text-2xs opacity-70`};
+    }
+`;
+
+const EmptyState = styled.div`
+    ${tw`flex flex-col items-center justify-center py-16 rounded-2xl border border-dashed border-neutral-800 bg-neutral-900/50 text-center`};
+
+    & > .empty-icon {
+        ${tw`flex items-center justify-center w-14 h-14 rounded-2xl mb-4 text-2xl`};
+        color: rgb(var(--primary-400));
+        background: rgb(var(--primary-500) / 0.12);
+    }
+`;
+
+// The client API pages the list on the server, which would make a per-node filter only see one page.
 // Admins therefore load the whole list once (up to 100 servers per request) and filter and
 // page it here. Everyone else keeps the normal server-side paging below.
 const loadEveryServer = async (type?: string): Promise<Server[]> => {
@@ -159,8 +138,8 @@ const loadEveryServer = async (type?: string): Promise<Server[]> => {
     return everything;
 };
 
-// Live power state of every server, asked from the nodes a few at a time. Servers that the
-// cards themselves skip (suspended, node in maintenance, installing...) are not asked.
+// Live power state of the servers shown, asked from the nodes a few at a time. Servers the cards
+// skip (suspended, node in maintenance, installing...) aren't asked.
 const loadStates = async (servers: Server[]): Promise<Record<string, KnownState>> => {
     const states: Record<string, KnownState> = {};
     const queue = servers.filter(
@@ -223,9 +202,11 @@ export default () => {
     const [page, setPage] = useState(!isNaN(defaultPage) && defaultPage > 0 ? defaultPage : 1);
     const { clearFlashes, clearAndAddHttpError } = useFlash();
     const uuid = useStoreState((state) => state.user.data!.uuid);
+    const username = useStoreState((state) => state.user.data!.username);
     const rootAdmin = useStoreState((state) => state.user.data!.rootAdmin);
     const features = useStoreState((state) => state.settings.data?.appearance?.features);
     const [showOnlyAdmin, setShowOnlyAdmin] = usePersistedState(`${uuid}:show_all_servers`, false);
+    const [query, setQuery] = useState('');
 
     const nodeStorageKey = `${uuid}:server_node_filter`;
     const [node, setNode] = useState<string>(() => {
@@ -236,7 +217,17 @@ export default () => {
         }
     });
     const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-    const [statesWanted, setStatesWanted] = useState(false);
+
+    const today = useMemo(
+        () =>
+            new Date().toLocaleDateString(undefined, {
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+            }),
+        []
+    );
 
     useEffect(() => {
         try {
@@ -258,14 +249,6 @@ export default () => {
         () => loadEveryServer(showOnlyAdmin ? 'admin' : undefined)
     );
 
-    // Live states are only fetched once the status menu has been opened (or a live filter is on).
-    const needStates = !!everyServer && (statesWanted || statusFilter === 'active' || statusFilter === 'stopped');
-    const { data: states } = useSWR<Record<string, KnownState>>(
-        needStates ? ['/api/client/servers/states', !!showOnlyAdmin] : null,
-        () => loadStates(everyServer!),
-        { refreshInterval: 60000, revalidateOnFocus: false }
-    );
-
     const nodes = useMemo(() => {
         const counts: Record<string, number> = {};
         (everyServer || []).forEach((server) => {
@@ -285,6 +268,39 @@ export default () => {
         [everyServer, activeNode]
     );
 
+    // Live states are fetched for the servers that are actually on screen, so the summary and
+    // the filter tabs have real numbers without guessing.
+    const stateServers = useMemo(
+        () => (rootAdmin ? nodeServers : ownServers?.items || []),
+        [rootAdmin, nodeServers, ownServers]
+    );
+    const { data: states } = useSWR<Record<string, KnownState>>(
+        stateServers.length
+            ? ['/api/client/servers/states', rootAdmin, !!showOnlyAdmin, activeNode, page, stateServers.length]
+            : null,
+        () => loadStates(stateServers),
+        { refreshInterval: 60000, revalidateOnFocus: false }
+    );
+
+    const summary = useMemo(() => {
+        const list = rootAdmin ? everyServer || [] : ownServers?.items || [];
+        const total = rootAdmin ? everyServer?.length || 0 : ownServers?.pagination.total || 0;
+        const counts = { total, online: 0, offline: 0, suspended: 0 };
+
+        list.forEach((server) => {
+            if (server.status === 'suspended') {
+                counts.suspended++;
+                return;
+            }
+
+            const state = states?.[server.uuid];
+            if (state === 'running' || state === 'starting') counts.online++;
+            else counts.offline++;
+        });
+
+        return counts;
+    }, [rootAdmin, everyServer, ownServers, states]);
+
     const statusCounts = useMemo(() => {
         const counts: Record<StatusFilter, number> = { all: nodeServers.length, active: 0, stopped: 0, suspended: 0 };
         nodeServers.forEach((server) => {
@@ -295,12 +311,24 @@ export default () => {
         return counts;
     }, [nodeServers, states]);
 
+    const matchesQuery = (server: Server) => {
+        const term = query.trim().toLowerCase();
+        if (!term) return true;
+
+        const allocation = server.allocations.find((item) => item.isDefault);
+        const address = allocation ? `${allocation.alias || ip(allocation.ip)}:${allocation.port}` : '';
+
+        return [server.name, server.node, address, server.description || ''].some((value) =>
+            value.toLowerCase().includes(term)
+        );
+    };
+
     const adminServers: PaginatedResult<Server> | undefined = useMemo(() => {
         if (!everyServer) return undefined;
 
         const matching =
             statusFilter === 'all' ? nodeServers : nodeServers.filter((s) => categoryOf(s, states) === statusFilter);
-        const items = matching.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+        const items = matching.filter(matchesQuery).slice((page - 1) * PER_PAGE, page * PER_PAGE);
 
         return {
             items,
@@ -312,17 +340,21 @@ export default () => {
                 totalPages: Math.max(1, Math.ceil(matching.length / PER_PAGE)),
             },
         };
-    }, [everyServer, nodeServers, statusFilter, states, page]);
+    }, [everyServer, nodeServers, statusFilter, states, page, query]);
 
-    // "Active" and "Stopped" can't be answered until the live states have arrived.
-    const waitingForStates = rootAdmin && (statusFilter === 'active' || statusFilter === 'stopped') && !states;
+    const ownFilteredServers: PaginatedResult<Server> | undefined = useMemo(() => {
+        if (!ownServers) return undefined;
 
-    const servers = rootAdmin ? adminServers : ownServers;
+        const items = ownServers.items.filter(matchesQuery);
+        return { items, pagination: { ...ownServers.pagination, count: items.length } };
+    }, [ownServers, query]);
+
+    const servers = rootAdmin ? adminServers : ownFilteredServers;
     const error = rootAdmin ? adminError : ownError;
 
     useEffect(() => {
         setPage(1);
-    }, [showOnlyAdmin, activeNode, statusFilter]);
+    }, [showOnlyAdmin, activeNode, statusFilter, query]);
 
     useEffect(() => {
         if (!servers) return;
@@ -345,12 +377,58 @@ export default () => {
 
     return (
         <PageContentBlock title={'Dashboard'} showFlashKey={'dashboard'}>
+            <Greeting>
+                <h2 css={tw`text-2xl sm:text-3xl font-bold text-white tracking-tight`}>
+                    Welcome back, <span css={tw`text-primary-400`}>{username}</span>
+                </h2>
+                <p css={tw`mt-1 text-sm text-neutral-500`}>{today} &middot; Here is an overview of your servers.</p>
+            </Greeting>
+
+            <div css={tw`grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4 mb-6`}>
+                <StatCard $tone={'primary'}>
+                    <StatIcon $tone={'primary'}>
+                        <FontAwesomeIcon icon={faServer} />
+                    </StatIcon>
+                    <div css={tw`min-w-0`}>
+                        <p css={tw`text-2xl font-bold text-white leading-none`}>{summary.total}</p>
+                        <p css={tw`text-xs text-neutral-500 mt-1`}>Total servers</p>
+                    </div>
+                </StatCard>
+                <StatCard $tone={'online'}>
+                    <StatIcon $tone={'online'}>
+                        <FontAwesomeIcon icon={faPlay} />
+                    </StatIcon>
+                    <div css={tw`min-w-0`}>
+                        <p css={tw`text-2xl font-bold text-white leading-none`}>{summary.online}</p>
+                        <p css={tw`text-xs text-neutral-500 mt-1`}>Online</p>
+                    </div>
+                </StatCard>
+                <StatCard $tone={'offline'}>
+                    <StatIcon $tone={'offline'}>
+                        <FontAwesomeIcon icon={faStop} />
+                    </StatIcon>
+                    <div css={tw`min-w-0`}>
+                        <p css={tw`text-2xl font-bold text-white leading-none`}>{summary.offline}</p>
+                        <p css={tw`text-xs text-neutral-500 mt-1`}>Offline</p>
+                    </div>
+                </StatCard>
+                <StatCard $tone={'alert'}>
+                    <StatIcon $tone={'alert'}>
+                        <FontAwesomeIcon icon={faBan} />
+                    </StatIcon>
+                    <div css={tw`min-w-0`}>
+                        <p css={tw`text-2xl font-bold text-white leading-none`}>{summary.suspended}</p>
+                        <p css={tw`text-xs text-neutral-500 mt-1`}>Suspended</p>
+                    </div>
+                </StatCard>
+            </div>
+
             <Hero />
             <MaintenanceCountdown />
-            <QuickLinks />
+
             {rootAdmin && (
-                <div css={tw`mb-2 flex justify-end items-center`}>
-                    <p css={tw`uppercase text-xs text-neutral-400 mr-2`}>
+                <div css={tw`mb-3 flex justify-end items-center`}>
+                    <p css={tw`uppercase text-2xs tracking-wide text-neutral-500 mr-2`}>
                         {showOnlyAdmin ? "Showing others' servers" : 'Showing your servers'}
                     </p>
                     <Switch
@@ -360,42 +438,63 @@ export default () => {
                     />
                 </div>
             )}
-            {rootAdmin && everyServer && (
-                <div css={tw`mb-4 flex flex-wrap items-center gap-2`}>
-                    {features?.node_filter !== false && nodes.length > 1 && (
-                        <>
-                            <p css={tw`uppercase text-xs text-neutral-400 mr-1`}>Node</p>
-                            <NodeChip type={'button'} $active={activeNode === ''} onClick={() => setNode('')}>
-                                All nodes
-                                <span>{everyServer.length}</span>
-                            </NodeChip>
-                            {nodes.map((entry) => (
-                                <NodeChip
-                                    key={entry.name}
-                                    type={'button'}
-                                    $active={activeNode === entry.name}
-                                    onClick={() => setNode(entry.name)}
-                                >
-                                    {entry.name}
-                                    <span>{entry.count}</span>
-                                </NodeChip>
-                            ))}
-                        </>
+
+            <div css={tw`mb-4 flex flex-wrap items-center gap-3`}>
+                <SearchBox>
+                    <FontAwesomeIcon icon={faSearch} />
+                    <SearchInput
+                        type={'search'}
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        placeholder={'Search servers or IP…'}
+                        aria-label={'Search servers'}
+                    />
+                    {query && (
+                        <ClearSearch type={'button'} onClick={() => setQuery('')} aria-label={'Clear search'}>
+                            <FontAwesomeIcon icon={faTimes} />
+                        </ClearSearch>
                     )}
-                    {features?.status_filter !== false && (
-                        <div css={tw`ml-auto`}>
-                            <StatusDropdown
-                                value={statusFilter}
-                                counts={statusCounts}
-                                countsReady={!!states}
-                                onChange={setStatusFilter}
-                                onOpen={() => setStatesWanted(true)}
-                            />
-                        </div>
-                    )}
+                </SearchBox>
+                {rootAdmin && features?.status_filter !== false && (
+                    <TabGroup>
+                        {STATUS_TABS.map((tab) => (
+                            <TabButton
+                                key={tab.value}
+                                type={'button'}
+                                $active={statusFilter === tab.value}
+                                onClick={() => setStatusFilter(tab.value)}
+                            >
+                                <FontAwesomeIcon icon={tab.icon} css={tw`text-2xs`} />
+                                {tab.label}
+                                <span>{statusCounts[tab.value]}</span>
+                            </TabButton>
+                        ))}
+                    </TabGroup>
+                )}
+            </div>
+
+            {rootAdmin && everyServer && features?.node_filter !== false && nodes.length > 1 && (
+                <div css={tw`mb-5 flex flex-wrap items-center gap-2`}>
+                    <p css={tw`uppercase text-2xs tracking-wide text-neutral-500 mr-1`}>Node</p>
+                    <NodeChip type={'button'} $active={activeNode === ''} onClick={() => setNode('')}>
+                        All nodes
+                        <span>{everyServer.length}</span>
+                    </NodeChip>
+                    {nodes.map((entry) => (
+                        <NodeChip
+                            key={entry.name}
+                            type={'button'}
+                            $active={activeNode === entry.name}
+                            onClick={() => setNode(entry.name)}
+                        >
+                            {entry.name}
+                            <span>{entry.count}</span>
+                        </NodeChip>
+                    ))}
                 </div>
             )}
-            {!servers || waitingForStates ? (
+
+            {!servers ? (
                 <Spinner centered size={'large'} />
             ) : (
                 <Pagination data={servers} onPageSelect={setPage}>
@@ -403,23 +502,37 @@ export default () => {
                         const sorted = sortServers(items, features?.server_sort);
 
                         return sorted.length > 0 ? (
-                            <div css={tw`grid grid-cols-1 md:grid-cols-2 gap-4`}>
+                            <div css={tw`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4`}>
                                 {sorted.map((server) => (
                                     <ServerCard key={server.uuid} server={server} />
                                 ))}
                             </div>
                         ) : (
-                            <p css={tw`text-center text-sm text-neutral-400`}>
-                                {rootAdmin && statusFilter !== 'all'
-                                    ? 'No servers match this filter.'
-                                    : showOnlyAdmin
-                                    ? 'There are no other servers to display.'
-                                    : 'There are no servers associated with your account.'}
-                            </p>
+                            <EmptyState>
+                                <span className={'empty-icon'}>
+                                    <FontAwesomeIcon icon={query || statusFilter !== 'all' ? faSearch : faServer} />
+                                </span>
+                                <p css={tw`text-sm font-medium text-neutral-200`}>
+                                    {query || statusFilter !== 'all'
+                                        ? 'No servers match your filters'
+                                        : 'No servers yet'}
+                                </p>
+                                <p css={tw`mt-1 text-xs text-neutral-500`}>
+                                    {query || statusFilter !== 'all'
+                                        ? 'Try a different name, address or status.'
+                                        : showOnlyAdmin
+                                        ? 'There are no other servers to display.'
+                                        : 'There are no servers associated with your account.'}
+                                </p>
+                            </EmptyState>
                         );
                     }}
                 </Pagination>
             )}
+
+            <div css={tw`mt-6`}>
+                <QuickLinks />
+            </div>
         </PageContentBlock>
     );
 };
